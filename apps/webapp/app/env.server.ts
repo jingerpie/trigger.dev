@@ -1599,8 +1599,9 @@ const EnvironmentSchema = z
     RUN_ENGINE_DEQUEUE_DISABLED_WORKER_QUEUES: z.string().optional(),
     // JSON map of worker-group IDs to allowed v2 subscriptions. Unlisted groups are denied.
     RUN_ENGINE_WORKER_QUEUE_SUBSCRIPTIONS: WorkerQueueSubscriptionPolicyEnv,
-    // JSON map of box group masterQueue -> pool group masterQueue. A box's supervisor uses the box
-    // group's own token and also serves the pool's queues. See runEngine/concerns/boxQueues.server.ts.
+    // JSON map of box name (worker instance name == box group masterQueue) -> pool group masterQueue.
+    // A listed box, authenticated to its pool, also serves its box group's queue, so runs triggered
+    // with that region reach only it. See runEngine/concerns/boxQueues.server.ts.
     BOX_QUEUE_POOLS: BoxQueuePoolsEnv,
     // Weight of a box's own queue against its pool's queues when both have work.
     BOX_QUEUE_WEIGHT: z.coerce.number().int().min(1).default(1),

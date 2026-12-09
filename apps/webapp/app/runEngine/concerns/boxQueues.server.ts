@@ -2,12 +2,14 @@ import { z } from "zod";
 import { workerServesQueue, type WorkerQueueConsumer } from "./workerQueueSubscriptions.server";
 
 /**
- * Box queues: a "box" is a worker group with a single supervisor, authenticated with that group's
- * own token, so owning the token proves which box is calling. A box group listed here also serves
- * its pool group's queues: the box takes pinned runs (triggered with `region: <box masterQueue>`)
- * and shares the pool's work first come, first served, from one supervisor and one capacity view.
+ * Box queues: pin a run to one self-hosted machine ("box") while that box keeps sharing its pool's
+ * work. Each box keeps its pool's token; the webapp recognises it by its instance name
+ * (TRIGGER_WORKER_INSTANCE_NAME). A box listed here, authenticated to its listed pool, also serves
+ * the queue of the worker group named after it, so runs triggered with `region: <box name>` reach
+ * only that box, and pool runs stay first come, first served across every box.
  *
- * JSON map of box group masterQueue -> pool group masterQueue, e.g. {"w-00007":"pool"}.
+ * JSON map of box name (instance name == box group masterQueue) -> pool group masterQueue,
+ * e.g. {"w-00007":"default"}.
  */
 export const BoxQueuePoolsEnv = z
   .string()
@@ -35,11 +37,11 @@ export const BoxQueuePoolsEnv = z
     }
   });
 
-/** Whether the box's own group, or its pool group, serves `workerQueue`. */
+/** Whether the worker's own (pool) group, or its box group, serves `workerQueue`. */
 export function boxServesQueue(
-  box: WorkerQueueConsumer,
-  pool: WorkerQueueConsumer | undefined,
+  worker: WorkerQueueConsumer,
+  box: WorkerQueueConsumer | undefined,
   workerQueue: string
 ): boolean {
-  return workerServesQueue(box, workerQueue) || (!!pool && workerServesQueue(pool, workerQueue));
+  return workerServesQueue(worker, workerQueue) || (!!box && workerServesQueue(box, workerQueue));
 }
