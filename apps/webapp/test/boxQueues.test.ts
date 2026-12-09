@@ -72,8 +72,9 @@ containerTest(
       const pinnedToA = await trigger(1, "w-a");
       const pooled = await trigger(2, "pool");
 
+      // Every box authenticates with the pool's token; its own box group rides along.
       const dequeue = (box: typeof boxA) =>
-        dequeueWorkerQueues({ engine, worker: box, pool: { worker: pool, boxWeight: 1 } });
+        dequeueWorkerQueues({ engine, worker: pool, box: { worker: box, weight: 1 } });
 
       // Box B serves the pool but not box A's queue: it gets the pooled run, then nothing.
       expect((await dequeue(boxB))[0]?.run.id).toBe(pooled.id);
@@ -83,9 +84,9 @@ containerTest(
       expect((await dequeue(boxA))[0]?.run.id).toBe(pinnedToA.id);
 
       // Release and restore reports are accepted for the box's own queue and the pool, only.
-      expect(boxServesQueue(boxA, pool, "w-a")).toBe(true);
-      expect(boxServesQueue(boxA, pool, "pool")).toBe(true);
-      expect(boxServesQueue(boxB, pool, "w-a")).toBe(false);
+      expect(boxServesQueue(pool, boxA, "w-a")).toBe(true);
+      expect(boxServesQueue(pool, boxA, "pool")).toBe(true);
+      expect(boxServesQueue(pool, boxB, "w-a")).toBe(false);
     } finally {
       await engine.quit();
     }

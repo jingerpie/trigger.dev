@@ -33,7 +33,7 @@ export function dequeueWorkerQueues({
   runnerId,
   queueClass,
   subscriptions,
-  pool,
+  box,
   workerGroups = () => workerRegionRegistry.current() ?? [],
 }: {
   engine: RunEngine;
@@ -41,8 +41,8 @@ export function dequeueWorkerQueues({
   runnerId?: string;
   queueClass?: WorkerQueueClass;
   subscriptions?: WeightedWorkerQueueSubscription[];
-  /** Box queues: the pool group a box also serves, and the weight of the box's own queues. */
-  pool?: { worker: WorkerQueueConsumer; boxWeight: number };
+  /** Box queues: the calling box's own group, served alongside its pool, and its weight. */
+  box?: { worker: WorkerQueueConsumer; weight: number };
   /** Defaults to the worker region registry. */
   workerGroups?: () => WorkerGroupRegionRow[];
 }) {
@@ -51,13 +51,13 @@ export function dequeueWorkerQueues({
       ? resolveWorkerQueueSubscriptions(consumer, subscriptions)
       : [{ queue: workerQueueForClass(consumer.masterQueue, queueClass), weight: 1 }];
 
-  const workerQueues = pool
+  const workerQueues = box
     ? [
-        ...queuesFor(worker).map(({ queue, weight }) => ({
+        ...queuesFor(box.worker).map(({ queue, weight }) => ({
           queue,
-          weight: weight * pool.boxWeight,
+          weight: weight * box.weight,
         })),
-        ...queuesFor(pool.worker),
+        ...queuesFor(worker),
       ]
     : queuesFor(worker);
 
