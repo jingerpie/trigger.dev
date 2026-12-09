@@ -1,10 +1,10 @@
 import { RunEngine } from "@internal/run-engine";
 import { setupAuthenticatedEnvironment, setupBackgroundWorker } from "@internal/run-engine/tests";
-import { containerTest } from "@internal/testcontainers";
+import { containerTest, postgresTest } from "@internal/testcontainers";
 import { trace } from "@internal/tracing";
 import { generateFriendlyId } from "@trigger.dev/core/v3/isomorphic";
 import { expect, vi } from "vitest";
-import { boxServesQueue } from "~/runEngine/concerns/boxQueues.server";
+import { boxServesQueue, findOrCreateBoxGroup } from "~/runEngine/concerns/boxQueues.server";
 import { dequeueWorkerQueues } from "~/runEngine/concerns/workerQueueDequeue.server";
 import { createWorkerQueueConsumer } from "~/runEngine/concerns/workerQueueSubscriptions.server";
 
@@ -90,5 +90,35 @@ containerTest(
     } finally {
       await engine.quit();
     }
+  }
+);
+
+postgresTest(
+  "a box group is created once per instance name, and only for MANAGED pools and usable names",
+  async ({ prisma }) => {
+    const createToken = async () =>
+      prisma.workerGroupToken.create({ data: { tokenHash: `hash-${Math.random()}` } });
+    const pool = {
+      masterQueue: "pool",
+      type: "MANAGED" as const,
+      workloadType: "CONTAINER" as const,
+    };
+    const find = (instanceName: string, overrides: Partial<typeof pool> = {}) =>
+      findOrCreateBoxGroup({ prisma, pool: { ...pool, ...overrides }, instanceName, createToken });
+
+    const first = await find("w-00001-orc-e2");
+    expect(first).toMatchObject({ masterQueue: "w-00001-orc-e2", type: "MANAGED", hidden: false });
+    expect((await find("w-00001-orc-e2"))?.id).toBe(first?.id);
+    expect(
+      await prisma.workerInstanceGroup.count({ where: { masterQueue: "w-00001-orc-e2" } })
+    ).toBe(1);
+
+    // The supervisor's default random-UUID name, unusable queue names, the pool's own name, and
+    // non-MANAGED pools never get a box group.
+    expect(await find("3f2b8c1e-9d4a-4b7e-8c2f-1a2b3c4d5e6f")).toBeUndefined();
+    expect(await find("bad:name")).toBeUndefined();
+    expect(await find("pool")).toBeUndefined();
+    expect(await find("w-00002", { type: "UNMANAGED" })).toBeUndefined();
+    expect(await prisma.workerInstanceGroup.count()).toBe(1);
   }
 );

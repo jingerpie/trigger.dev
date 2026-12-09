@@ -51,7 +51,7 @@ import {
   type WorkerActionTokenStartVersion,
 } from "./workerActionToken.server";
 import { dequeueWorkerQueues } from "~/runEngine/concerns/workerQueueDequeue.server";
-import { boxServesQueue } from "~/runEngine/concerns/boxQueues.server";
+import { boxServesQueue, findOrCreateBoxGroup } from "~/runEngine/concerns/boxQueues.server";
 import {
   createWorkerQueueConsumer,
   refusedSubscriptions,
@@ -455,43 +455,34 @@ export class WorkerGroupTokenService extends WithRunEngine {
     return result.val;
   }
 
-  /**
-   * Box queues: the worker group named after the calling instance, when BOX_QUEUE_POOLS lists that
-   * instance under the pool it authenticated to. A misconfigured box is logged and keeps serving its
-   * pool only, so a mistake never takes a worker offline; its pinned runs wait.
-   */
+  /** Box queues: the calling instance's box group, when BOX_QUEUES_ENABLED. */
   private async findBox(
     workerGroup: WorkerInstanceGroup & { tokenKind: WorkerTokenKind },
     instanceName: string
   ): Promise<WorkerInstanceGroup | undefined> {
-    const poolMasterQueue = env.BOX_QUEUE_POOLS[instanceName];
-    if (!poolMasterQueue) {
+    if (env.BOX_QUEUES_ENABLED !== "1") {
       return undefined;
     }
 
-    if (poolMasterQueue !== workerGroup.masterQueue) {
-      logger.error("[WorkerGroupTokenService] Box authenticated to a pool it is not listed under", {
-        box: instanceName,
-        listedPool: poolMasterQueue,
-        authenticatedPool: workerGroup.masterQueue,
+    try {
+      return await findOrCreateBoxGroup({
+        prisma: this._prisma,
+        pool: workerGroup,
+        instanceName,
+        pattern: env.BOX_QUEUES_INSTANCE_PATTERN
+          ? new RegExp(env.BOX_QUEUES_INSTANCE_PATTERN)
+          : undefined,
+        createToken: () => this.createToken(),
       });
-      return undefined;
-    }
-
-    const box = await this._prisma.workerInstanceGroup.findFirst({
-      where: { masterQueue: instanceName },
-    });
-
-    if (!box || box.type !== "MANAGED" || workerGroup.type !== "MANAGED") {
-      logger.error("[WorkerGroupTokenService] Box worker group is missing or not MANAGED", {
-        box: instanceName,
+    } catch (error) {
+      // A box queue problem never takes a worker offline: it keeps serving its pool.
+      logger.error("[WorkerGroupTokenService] Failed to find or create box group", {
+        instanceName,
         pool: workerGroup.masterQueue,
-        boxGroupFound: !!box,
+        error,
       });
       return undefined;
     }
-
-    return box;
   }
 
   private async getOrCreateWorkerInstance({

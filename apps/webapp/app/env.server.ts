@@ -17,7 +17,6 @@ import { isValidCronExpression } from "./utils/cron";
 import { DEFAULT_EVENT_RETENTION_DAYS } from "~/v3/eventRepository/eventRetention";
 import { isValidDuration } from "./services/realtime/duration.server";
 import { WorkerQueueSubscriptionPolicyEnv } from "./runEngine/concerns/workerQueueSubscriptions.server";
-import { BoxQueuePoolsEnv } from "./runEngine/concerns/boxQueues.server";
 import { applyBufferRolePreset } from "./v3/buffer/bufferRolePreset";
 
 const isEd25519PrivateKey = (value: string) => {
@@ -1598,10 +1597,15 @@ const EnvironmentSchema = z
     RUN_ENGINE_DEQUEUE_DISABLED_WORKER_QUEUES: z.string().optional(),
     // JSON map of worker-group IDs to allowed v2 subscriptions. Unlisted groups are denied.
     RUN_ENGINE_WORKER_QUEUE_SUBSCRIPTIONS: WorkerQueueSubscriptionPolicyEnv,
-    // JSON map of box name (worker instance name == box group masterQueue) -> pool group masterQueue.
-    // A listed box, authenticated to its pool, also serves its box group's queue, so runs triggered
-    // with that region reach only it. See runEngine/concerns/boxQueues.server.ts.
-    BOX_QUEUE_POOLS: BoxQueuePoolsEnv,
+    // "1": every supervisor of a MANAGED group also serves a worker group named after its instance
+    // name (created on first connection), so runs triggered with that region reach only it.
+    // See runEngine/concerns/boxQueues.server.ts.
+    BOX_QUEUES_ENABLED: z.string().default("0"),
+    // Optional regex an instance name must match to become a box, e.g. ^w-\d{5}-
+    BOX_QUEUES_INSTANCE_PATTERN: z
+      .string()
+      .optional()
+      .refine((value) => value === undefined || isValidRegex(value), "Invalid regex"),
     // Weight of a box's own queue against its pool's queues when both have work.
     BOX_QUEUE_WEIGHT: z.coerce.number().int().min(1).default(1),
     // Comma-separated worker-group IDs that carry container and compute consumers side by side. A
