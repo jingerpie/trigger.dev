@@ -51,10 +51,10 @@ import {
   type WorkerActionTokenStartVersion,
 } from "./workerActionToken.server";
 import { dequeueWorkerQueues } from "~/runEngine/concerns/workerQueueDequeue.server";
+import { boxServesQueue } from "~/runEngine/concerns/boxQueues.server";
 import {
   createWorkerQueueConsumer,
   refusedSubscriptions,
-  workerServesQueue,
   type WorkerQueueConsumer,
   type WorkerQueueConsumerOptions,
 } from "~/runEngine/concerns/workerQueueSubscriptions.server";
@@ -392,6 +392,11 @@ export class WorkerGroupTokenService extends WithRunEngine {
           return;
         }
 
+        const pool = await this.findBoxPool(workerGroup);
+        if (pool === false) {
+          return;
+        }
+
         logger.info("[WorkerGroupTokenService] Worker authenticated", {
           instanceName,
           workerGroupId: workerGroup.id,
@@ -410,10 +415,26 @@ export class WorkerGroupTokenService extends WithRunEngine {
           masterQueue: workerGroup.masterQueue,
           region: workerGroup.region,
           workloadType: workerGroup.workloadType,
-          allowedSubscriptions: env.RUN_ENGINE_WORKER_QUEUE_SUBSCRIPTIONS[workerGroup.id] ?? [],
+          // A box group with no allowlist of its own takes its pool's lanes.
+          allowedSubscriptions:
+            env.RUN_ENGINE_WORKER_QUEUE_SUBSCRIPTIONS[workerGroup.id] ??
+            (pool ? env.RUN_ENGINE_WORKER_QUEUE_SUBSCRIPTIONS[pool.id] : undefined) ??
+            [],
           mixedRuntime: env.RUN_ENGINE_MIXED_RUNTIME_WORKER_GROUPS.includes(workerGroup.id),
           tokenValidUntil: workerGroup.tokenValidUntil,
           tokenKind: workerGroup.tokenKind,
+          pool: pool
+            ? {
+                workerGroupId: pool.id,
+                workerInstanceId: workerInstance.id,
+                type: pool.type,
+                masterQueue: pool.masterQueue,
+                region: pool.region,
+                workloadType: pool.workloadType,
+                allowedSubscriptions: env.RUN_ENGINE_WORKER_QUEUE_SUBSCRIPTIONS[pool.id] ?? [],
+                mixedRuntime: env.RUN_ENGINE_MIXED_RUNTIME_WORKER_GROUPS.includes(pool.id),
+              }
+            : undefined,
         });
       }
     );
@@ -435,6 +456,35 @@ export class WorkerGroupTokenService extends WithRunEngine {
     }
 
     return result.val;
+  }
+
+  /**
+   * Box queues: the pool group a box group also serves, from BOX_QUEUE_POOLS. Undefined when the
+   * group is not a box; false when it is one but its pool is unusable, so authentication fails
+   * loudly rather than leaving the box silently serving only its own queue.
+   */
+  private async findBoxPool(
+    workerGroup: WorkerInstanceGroup & { tokenKind: WorkerTokenKind }
+  ): Promise<WorkerInstanceGroup | undefined | false> {
+    const poolMasterQueue = env.BOX_QUEUE_POOLS[workerGroup.masterQueue];
+    if (!poolMasterQueue) {
+      return undefined;
+    }
+
+    const pool = await this._prisma.workerInstanceGroup.findFirst({
+      where: { masterQueue: poolMasterQueue },
+    });
+
+    if (!pool || pool.type !== "MANAGED" || workerGroup.type !== "MANAGED") {
+      logger.error("[WorkerGroupTokenService] Box queue pool is missing or not MANAGED", {
+        box: workerGroup.masterQueue,
+        pool: poolMasterQueue,
+        poolFound: !!pool,
+      });
+      return false;
+    }
+
+    return pool;
   }
 
   private async getOrCreateWorkerInstance({
@@ -524,6 +574,8 @@ export type AuthenticatedWorkerInstanceOptions = WithRunEngineOptions<
     name: string;
     tokenValidUntil?: Date;
     tokenKind?: WorkerTokenKind;
+    /** Box queues: the pool group this box group also serves. */
+    pool?: WorkerQueueConsumerOptions;
   }
 >;
 
@@ -539,6 +591,7 @@ export class AuthenticatedWorkerInstance extends WithRunEngine {
   readonly tokenValidUntil?: Date;
   readonly tokenKind: WorkerTokenKind;
   private readonly queueConsumer: WorkerQueueConsumer;
+  private readonly poolConsumer?: WorkerQueueConsumer;
 
   // FIXME: Required for unmanaged workers
   readonly isLatestDeployment = true;
@@ -557,6 +610,7 @@ export class AuthenticatedWorkerInstance extends WithRunEngine {
     this.tokenValidUntil = opts.tokenValidUntil;
     this.tokenKind = opts.tokenKind ?? "global";
     this.queueConsumer = createWorkerQueueConsumer(opts);
+    this.poolConsumer = opts.pool ? createWorkerQueueConsumer(opts.pool) : undefined;
 
     if (refusedSubscriptions(opts).length > 0 && !warnedRefusedGroups.has(opts.workerGroupId)) {
       warnedRefusedGroups.add(opts.workerGroupId);
@@ -593,6 +647,9 @@ export class AuthenticatedWorkerInstance extends WithRunEngine {
       runnerId,
       queueClass,
       subscriptions,
+      pool: this.poolConsumer
+        ? { worker: this.poolConsumer, boxWeight: env.BOX_QUEUE_WEIGHT }
+        : undefined,
     });
   }
 
@@ -1285,7 +1342,8 @@ export class AuthenticatedWorkerInstance extends WithRunEngine {
       runnerId,
       environmentId,
       fallbackWorkerQueue,
-      servesWorkerQueue: (workerQueue) => workerServesQueue(this.queueConsumer, workerQueue),
+      servesWorkerQueue: (workerQueue) =>
+        boxServesQueue(this.queueConsumer, this.poolConsumer, workerQueue),
     });
   }
 
@@ -1315,7 +1373,8 @@ export class AuthenticatedWorkerInstance extends WithRunEngine {
       workerId: this.workerInstanceId,
       runnerId,
       environmentId,
-      servesWorkerQueue: (workerQueue) => workerServesQueue(this.queueConsumer, workerQueue),
+      servesWorkerQueue: (workerQueue) =>
+        boxServesQueue(this.queueConsumer, this.poolConsumer, workerQueue),
     });
   }
 

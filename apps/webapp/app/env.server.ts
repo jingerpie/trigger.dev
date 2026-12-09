@@ -17,6 +17,7 @@ import { isValidCronExpression } from "./utils/cron";
 import { DEFAULT_EVENT_RETENTION_DAYS } from "~/v3/eventRepository/eventRetention";
 import { isValidDuration } from "./services/realtime/duration.server";
 import { WorkerQueueSubscriptionPolicyEnv } from "./runEngine/concerns/workerQueueSubscriptions.server";
+import { BoxQueuePoolsEnv } from "./runEngine/concerns/boxQueues.server";
 import { applyBufferRolePreset } from "./v3/buffer/bufferRolePreset";
 
 const isEd25519PrivateKey = (value: string) => {
@@ -1598,6 +1599,11 @@ const EnvironmentSchema = z
     RUN_ENGINE_DEQUEUE_DISABLED_WORKER_QUEUES: z.string().optional(),
     // JSON map of worker-group IDs to allowed v2 subscriptions. Unlisted groups are denied.
     RUN_ENGINE_WORKER_QUEUE_SUBSCRIPTIONS: WorkerQueueSubscriptionPolicyEnv,
+    // JSON map of box group masterQueue -> pool group masterQueue. A box's supervisor uses the box
+    // group's own token and also serves the pool's queues. See runEngine/concerns/boxQueues.server.ts.
+    BOX_QUEUE_POOLS: BoxQueuePoolsEnv,
+    // Weight of a box's own queue against its pool's queues when both have work.
+    BOX_QUEUE_WEIGHT: z.coerce.number().int().min(1).default(1),
     // Comma-separated worker-group IDs that carry container and compute consumers side by side. A
     // MICROVM group must be listed here to consume the container lanes its allowlist names.
     RUN_ENGINE_MIXED_RUNTIME_WORKER_GROUPS: z
